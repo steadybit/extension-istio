@@ -17,6 +17,28 @@ import (
 	"testing"
 )
 
+func Test_start_fails_without_http_routes(t *testing.T) {
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	client, clientset := getTestClient(t, stopCh)
+	extclient.Istio = client
+
+	_, err := clientset.
+		NetworkingV1().
+		VirtualServices("default").
+		Create(context.Background(), &apinetworkingv1.VirtualService{
+			ObjectMeta: v1.ObjectMeta{Name: "tcp-only", Namespace: "default"},
+			Spec: networkingv1.VirtualService{
+				Tcp: []*networkingv1.TCPRoute{{}},
+			},
+		}, v1.CreateOptions{})
+	require.NoError(t, err)
+
+	state := ActionState{Namespace: "default", Name: "tcp-only", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}}
+	err = startVirtualServiceFault(context.TODO(), &state)
+	require.ErrorContains(t, err, "has no HTTP routes")
+}
+
 func Test_attackLifecycle(t *testing.T) {
 	// General preparation
 	stopCh := make(chan struct{})
