@@ -70,7 +70,7 @@ func (c *IstioClient) AddHTTPFault(ctx context.Context,
 	}
 
 	if len(vs.Spec.Http) == 0 {
-		return nil
+		return fmt.Errorf("the VirtualService %s in namespace %s has no HTTP routes, so no fault can be injected", name, namespace)
 	}
 
 	vs = vs.DeepCopy()
