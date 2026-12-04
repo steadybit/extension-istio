@@ -88,7 +88,7 @@ func (f HttpDelayAction) Prepare(_ context.Context, state *ActionState, request 
 }
 
 func (f HttpDelayAction) Start(ctx context.Context, state *ActionState) (*action_kit_api.StartResult, error) {
-	return startVirtualServiceFault(ctx, state)
+	return nil, startVirtualServiceFault(ctx, state)
 }
 
 func (f HttpDelayAction) Stop(ctx context.Context, state *ActionState) (*action_kit_api.StopResult, error) {

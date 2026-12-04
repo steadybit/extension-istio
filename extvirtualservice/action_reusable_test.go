@@ -35,7 +35,7 @@ func Test_start_fails_without_http_routes(t *testing.T) {
 	require.NoError(t, err)
 
 	state := ActionState{Namespace: "default", Name: "tcp-only", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}}
-	_, err = startVirtualServiceFault(context.TODO(), &state)
+	err = startVirtualServiceFault(context.TODO(), &state)
 	require.ErrorContains(t, err, "has no HTTP routes")
 }
 
@@ -106,7 +106,7 @@ func Test_attackLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	_, err = startVirtualServiceFault(context.TODO(), &state)
+	err = startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
 
 	// Check that the VirtualService has a configured fault
@@ -252,7 +252,7 @@ func Test_attackLifecycle_with_client_restriction(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	_, err = startVirtualServiceFault(context.TODO(), &state)
+	err = startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
 
 	// Check that the VirtualService has a configured fault
@@ -422,13 +422,8 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	startResult, err := startVirtualServiceFault(context.TODO(), &state)
+	err = startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
-	// test-route-2 matches env=prod, which conflicts with the configured env=dev
-	require.NotNil(t, startResult)
-	require.Len(t, *startResult.Messages, 1)
-	require.Equal(t, action_kit_api.Warn, *(*startResult.Messages)[0].Level)
-	require.Contains(t, (*startResult.Messages)[0].Message, `"test-route-2" (#2)`)
 
 	// Check that the VirtualService has a configured fault
 	vs, err := clientset.

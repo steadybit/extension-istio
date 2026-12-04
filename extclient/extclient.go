@@ -62,15 +62,15 @@ func (c *IstioClient) AddHTTPFault(ctx context.Context,
 	namespace string,
 	name string,
 	faultyRouteNamePrefix string,
-	fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) ([]string, error) {
+	fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) error {
 
 	vs, err := c.clientset.NetworkingV1().VirtualServices(namespace).Get(ctx, name, v1.GetOptions{})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if len(vs.Spec.Http) == 0 {
-		return nil, fmt.Errorf("the VirtualService %s in namespace %s has no HTTP routes, so no fault can be injected", name, namespace)
+		return fmt.Errorf("the VirtualService %s in namespace %s has no HTTP routes, so no fault can be injected", name, namespace)
 	}
 
 	vs = vs.DeepCopy()
@@ -79,31 +79,24 @@ func (c *IstioClient) AddHTTPFault(ctx context.Context,
 	httpRoutes := make([]*apinetv1.HTTPRoute, originalLength*2)
 	vs.Spec.Http = httpRoutes
 
-	// routes whose own source labels conflict with the configured ones, so the fault is not narrowed down as configured
-	var conflictingRoutes []string
 	for i, httpRouteWithoutFault := range originalRoutes {
 		httpRouteWithFault := httpRouteWithoutFault.DeepCopy()
 		httpRouteWithFault.Name = fmt.Sprintf("%s_%d", faultyRouteNamePrefix, i)
-		if conflict := addFault(httpRouteWithFault, fault, sourceLabels, headers); conflict {
-			conflictingRoutes = append(conflictingRoutes, fmt.Sprintf("%q (#%d)", httpRouteWithoutFault.Name, i+1))
-		}
+		addFault(httpRouteWithFault, fault, sourceLabels, headers)
 
 		httpRoutes[i*2] = httpRouteWithFault
 		httpRoutes[i*2+1] = httpRouteWithoutFault
 	}
 
 	_, err = c.clientset.NetworkingV1().VirtualServices(namespace).Update(ctx, vs, v1.UpdateOptions{})
-	return conflictingRoutes, err
+	return err
 }
 
-// addFault adds the fault to the route, restricted to the given source labels and headers. It returns true if the
-// route already matches a source label with a different value: then the route's match is left as it is (see below),
-// so the fault applies to the route's own sources instead of the configured ones.
-func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) bool {
+func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) {
 	httpRoute.Fault = fault.DeepCopy()
 
 	if len(sourceLabels) == 0 && len(headers) == 0 {
-		return false
+		return
 	}
 
 	if httpRoute.Match == nil {
@@ -133,14 +126,13 @@ func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection,
 					if matchRequest.SourceLabels[key] != value {
 						// https://web.clearfeed.app/views/all-requests?request=1061
 						// We don't want to override the sourceLabels if the value is different, it could create a new unwanted route if other match parameters are set.
-						return true
+						return
 					}
 					matchRequest.SourceLabels[key] = value
 				}
 			}
 		}
 	}
-	return false
 }
 
 func (c *IstioClient) RemoveAllFaults(ctx context.Context, namespace string, name string, faultyRouteNamePrefix string) error {

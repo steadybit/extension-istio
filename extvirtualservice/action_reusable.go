@@ -11,7 +11,6 @@ import (
 	extension_kit "github.com/steadybit/extension-kit"
 	"github.com/steadybit/extension-kit/extutil"
 	networkingv1 "istio.io/api/networking/v1"
-	"strings"
 )
 
 type ActionState struct {
@@ -127,19 +126,12 @@ func prepareVirtualServiceFault(state *ActionState,
 	return nil
 }
 
-func startVirtualServiceFault(ctx context.Context, state *ActionState) (*action_kit_api.StartResult, error) {
-	conflictingRoutes, err := extclient.Istio.AddHTTPFault(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix, state.Fault, state.SourceLabels, state.Headers)
+func startVirtualServiceFault(ctx context.Context, state *ActionState) error {
+	err := extclient.Istio.AddHTTPFault(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix, state.Fault, state.SourceLabels, state.Headers)
 	if err != nil {
-		return nil, extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API.", state.Name, state.Namespace), err)
+		return extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API.", state.Name, state.Namespace), err)
 	}
-	if len(conflictingRoutes) == 0 {
-		return nil, nil
-	}
-	return &action_kit_api.StartResult{Messages: &[]action_kit_api.Message{{
-		Level: new(action_kit_api.Warn),
-		Message: fmt.Sprintf("The source labels could not be applied to the route(s) %s of VirtualService %s, as they already match a source label with a different value. "+
-			"The fault is injected for the route's own sources there, not the configured ones.", strings.Join(conflictingRoutes, ", "), state.Name),
-	}}}, nil
+	return nil
 }
 
 func stopVirtualServiceFault(ctx context.Context, state *ActionState) error {
