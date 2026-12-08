@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.42
+
+- chore(deps): bump extension-kit to v1.13.1 and discovery-kit SDK to v1.5.1
+- chore(deps): bump k8s.io/apimachinery from 0.37.2 to 0.37.3
+- chore(deps): bump k8s.io/client-go from 0.37.2 to 0.37.3
+- chore(deps): update action_kit_sdk to v1.4.3 and discovery_kit_sdk to v1.5.2
+- chore(deps): update discovery_kit_sdk to v1.5.3
+- chore(deps): update discovery_kit_sdk to v1.6.0
+- chore: stop passing the unused token to ghcr-cleanup (#360)
+
 ## v1.0.41
 
 - chore(deps): bump github.com/KimMachineGun/automemlimit
