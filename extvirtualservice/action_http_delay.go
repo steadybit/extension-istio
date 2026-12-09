@@ -31,7 +31,7 @@ func (f HttpDelayAction) NewEmptyState() ActionState {
 func (f HttpDelayAction) Describe() action_kit_api.ActionDescription {
 	return action_kit_api.ActionDescription{
 		Id:          fmt.Sprintf("%s.http.delay", VirtualServiceTargetID),
-		Label:       "HTTP Delay",
+		Label:       "HTTP delay",
 		Description: "Injects a HTTP delay fault into all HTTP routes of the targeted virtual services. Delay requests before forwarding, emulating various failures such as network issues, overloaded upstream service, etc.",
 		Version:     extbuild.GetSemverVersionStringOrUnknown(),
 		Icon:        new(targetIcon),
@@ -39,7 +39,7 @@ func (f HttpDelayAction) Describe() action_kit_api.ActionDescription {
 			TargetType: VirtualServiceTargetID,
 			SelectionTemplates: new([]action_kit_api.TargetSelectionTemplate{
 				{
-					Label: "name",
+					Label: "By name",
 					Query: "istio.virtual-service.name=\"\"",
 				},
 			}),
