@@ -48,7 +48,7 @@ func (d *serviceDiscovery) DescribeTarget() discovery_kit_api.TargetDescription 
 	return discovery_kit_api.TargetDescription{
 		Id:       VirtualServiceTargetID,
 		Icon:     new(targetIcon),
-		Label:    discovery_kit_api.PluralLabel{One: "Virtual Service", Other: "Virtual Services"},
+		Label:    discovery_kit_api.PluralLabel{One: "Virtual service", Other: "Virtual services"},
 		Category: new("Kubernetes"),
 		Version:  extbuild.GetSemverVersionStringOrUnknown(),
 
@@ -73,8 +73,8 @@ func (d *serviceDiscovery) DescribeAttributes() []discovery_kit_api.AttributeDes
 		{
 			Attribute: "istio.virtual-service.name",
 			Label: discovery_kit_api.PluralLabel{
-				One:   "Virtual Service",
-				Other: "Virtual Services",
+				One:   "Virtual service",
+				Other: "Virtual services",
 			},
 		},
 	}

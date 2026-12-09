@@ -29,7 +29,7 @@ func (f GrpcAbortAction) NewEmptyState() ActionState {
 func (f GrpcAbortAction) Describe() action_kit_api.ActionDescription {
 	return action_kit_api.ActionDescription{
 		Id:          fmt.Sprintf("%s.grpc.abort", VirtualServiceTargetID),
-		Label:       "gRPC Abort",
+		Label:       "gRPC abort",
 		Description: "Injects a gRPC abort fault into all gRPC routes of the targeted virtual services. Abort requests before forwarding, emulating various failures such as network issues, overloaded upstream service, etc.",
 		Version:     extbuild.GetSemverVersionStringOrUnknown(),
 		Icon:        new(targetIcon),
@@ -37,7 +37,7 @@ func (f GrpcAbortAction) Describe() action_kit_api.ActionDescription {
 			TargetType: VirtualServiceTargetID,
 			SelectionTemplates: new([]action_kit_api.TargetSelectionTemplate{
 				{
-					Label: "name",
+					Label: "By name",
 					Query: "istio.virtual-service.name=\"\"",
 				},
 			}),
@@ -74,7 +74,7 @@ func (f GrpcAbortAction) Describe() action_kit_api.ActionDescription {
 				// See https://github.com/grpc/grpc/blob/master/doc/statuscodes.md
 				Options: new([]action_kit_api.ParameterOption{
 					action_kit_api.ExplicitParameterOption{
-						Label: "Ok",
+						Label: "OK",
 						Value: "OK",
 					},
 					action_kit_api.ExplicitParameterOption{

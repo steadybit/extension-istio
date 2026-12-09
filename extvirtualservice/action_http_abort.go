@@ -29,7 +29,7 @@ func (f HttpAbortAction) NewEmptyState() ActionState {
 func (f HttpAbortAction) Describe() action_kit_api.ActionDescription {
 	return action_kit_api.ActionDescription{
 		Id:          fmt.Sprintf("%s.http.abort", VirtualServiceTargetID),
-		Label:       "HTTP Abort",
+		Label:       "HTTP abort",
 		Description: "Injects a HTTP abort fault into all HTTP routes of the targeted virtual services. Abort requests before forwarding, emulating various failures such as network issues, overloaded upstream service, etc.",
 		Version:     extbuild.GetSemverVersionStringOrUnknown(),
 		Icon:        new(targetIcon),
@@ -37,7 +37,7 @@ func (f HttpAbortAction) Describe() action_kit_api.ActionDescription {
 			TargetType: VirtualServiceTargetID,
 			SelectionTemplates: new([]action_kit_api.TargetSelectionTemplate{
 				{
-					Label: "name",
+					Label: "By name",
 					Query: "istio.virtual-service.name=\"\"",
 				},
 			}),
