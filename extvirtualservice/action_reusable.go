@@ -129,7 +129,7 @@ func prepareVirtualServiceFault(state *ActionState,
 func startVirtualServiceFault(ctx context.Context, state *ActionState) error {
 	err := extclient.Istio.AddHTTPFault(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix, state.Fault, state.SourceLabels, state.Headers)
 	if err != nil {
-		return extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API.", state.Name, state.Namespace), err)
+		return extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API", state.Name, state.Namespace), err)
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func startVirtualServiceFault(ctx context.Context, state *ActionState) error {
 func stopVirtualServiceFault(ctx context.Context, state *ActionState) error {
 	err := extclient.Istio.RemoveAllFaults(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix)
 	if err != nil {
-		return extension_kit.ToError(fmt.Sprintf("Failed to remove HTTP faults from VirtualService %s in namespace %s through Kubernetes API.", state.Name, state.Namespace), err)
+		return extension_kit.ToError(fmt.Sprintf("Failed to remove HTTP faults from VirtualService %s in namespace %s through Kubernetes API", state.Name, state.Namespace), err)
 	}
 	return nil
 }
