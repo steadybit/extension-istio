@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- fix: prefill query labels name what the query is filled with, without a leading "By" (e.g. "Prefill query with: Table name")
+- fix: prefill query labels name what the query is filled with, without a leading "By" (e.g. "Prefill query with: Virtual service name")
 - fix: wording of the "Failed to prepare attack" error
 - fix: sentence case for all user-visible labels, following the [wording guide](https://github.com/steadybit/extension-kit/blob/main/docs/wording.md)
 
