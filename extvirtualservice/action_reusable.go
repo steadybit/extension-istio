@@ -82,7 +82,7 @@ func prepareVirtualServiceFault(state *ActionState,
 
 	headers, err := extutil.ToKeyValue(request.Config, "headers")
 	if err != nil {
-		return extension_kit.ToError("Failed prepare attack", err)
+		return extension_kit.ToError("Failed to prepare attack", err)
 	}
 	headersMatchType := request.Config["headersMatchType"].(string)
 
@@ -114,7 +114,7 @@ func prepareVirtualServiceFault(state *ActionState,
 
 	sourceLabels, err := extutil.ToKeyValue(request.Config, "sourceLabels")
 	if err != nil {
-		return extension_kit.ToError("Failed prepare attack", err)
+		return extension_kit.ToError("Failed to prepare attack", err)
 	}
 
 	state.Namespace = request.Target.Attributes["k8s.namespace"][0]

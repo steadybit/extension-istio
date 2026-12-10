@@ -37,7 +37,7 @@ func (f GrpcAbortAction) Describe() action_kit_api.ActionDescription {
 			TargetType: VirtualServiceTargetID,
 			SelectionTemplates: new([]action_kit_api.TargetSelectionTemplate{
 				{
-					Label: "By name",
+					Label: "Virtual service name",
 					Query: "istio.virtual-service.name=\"\"",
 				},
 			}),
