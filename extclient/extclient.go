@@ -23,7 +23,7 @@ import (
 	"k8s.io/client-go/util/homedir"
 	"maps"
 	"path/filepath"
-	"sort"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -60,51 +60,89 @@ func (c *IstioClient) GetGateways() []*networkingv1.Gateway {
 	return gw
 }
 
+// SkippedRoute is an HTTP route whose match entries could not all be combined with the configured source labels and
+// headers, so the fault reaches less of the route's traffic than the route matches.
+type SkippedRoute struct {
+	// Route is the quoted name of the route, or its position (#1 is the first route) if it has no name.
+	Route string
+	// SkippedMatches is the number of match entries of the route that get no fault.
+	SkippedMatches int
+	// Matches is the number of match entries of the route.
+	Matches int
+}
+
+// WithoutFault reports whether the route got no fault at all.
+func (s SkippedRoute) WithoutFault() bool {
+	return s.SkippedMatches == s.Matches
+}
+
+// AddHTTPFault adds the fault to the HTTP routes of the VirtualService, restricted to the given source labels and
+// headers. It returns the routes that the fault could not be injected into, in whole or in part, and fails if that is
+// every route.
 func (c *IstioClient) AddHTTPFault(ctx context.Context,
 	namespace string,
 	name string,
 	faultyRouteNamePrefix string,
-	fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) error {
+	fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) ([]SkippedRoute, error) {
 
 	vs, err := c.clientset.NetworkingV1().VirtualServices(namespace).Get(ctx, name, v1.GetOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if len(vs.Spec.Http) == 0 {
-		return fmt.Errorf("the VirtualService %s in namespace %s has no HTTP routes, so no fault can be injected", name, namespace)
+		return nil, fmt.Errorf("the VirtualService %s in namespace %s has no HTTP routes, so no fault can be injected", name, namespace)
 	}
 
 	vs = vs.DeepCopy()
 	originalRoutes := vs.Spec.Http
 	httpRoutes := make([]*apinetv1.HTTPRoute, 0, len(originalRoutes)*2)
+	var skipped []SkippedRoute
 	for i, httpRouteWithoutFault := range originalRoutes {
 		httpRouteWithFault := httpRouteWithoutFault.DeepCopy()
 		httpRouteWithFault.Name = fmt.Sprintf("%s_%d", faultyRouteNamePrefix, i)
-		if addFault(httpRouteWithFault, fault, sourceLabels, headers) {
+		skippedMatches := addFault(httpRouteWithFault, fault, sourceLabels, headers)
+		if skippedMatches > 0 {
+			skipped = append(skipped, SkippedRoute{
+				Route:          routeLabel(httpRouteWithoutFault, i),
+				SkippedMatches: skippedMatches,
+				Matches:        skippedMatches + len(httpRouteWithFault.Match),
+			})
+		}
+		// A route without match entries matches every request, so a route that lost all of them must get no fault.
+		if skippedMatches == 0 || len(httpRouteWithFault.Match) > 0 {
 			httpRoutes = append(httpRoutes, httpRouteWithFault)
 		}
 		httpRoutes = append(httpRoutes, httpRouteWithoutFault)
 	}
 	if len(httpRoutes) == len(originalRoutes) {
-		return fmt.Errorf("every HTTP route of the VirtualService %s in namespace %s only matches sources whose labels differ from %s, so no fault can be injected", name, namespace, formatLabels(sourceLabels))
+		return nil, fmt.Errorf("no HTTP route of the VirtualService %s in namespace %s can be combined with the configured source labels and headers, so no fault can be injected", name, namespace)
 	}
 	vs.Spec.Http = httpRoutes
 
 	_, err = c.clientset.NetworkingV1().VirtualServices(namespace).Update(ctx, vs, v1.UpdateOptions{})
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return skipped, nil
 }
 
-// addFault adds the fault to the route, restricted to the given source labels and headers. A match entry that already
-// requires another value for one of the source labels can never match a request from the configured sources, so it is
-// dropped from the route with the fault: the fault must not reach other sources (CF-1061). addFault returns false if
-// no match entry is left; the route must then get no fault at all, as a route without match entries matches every
-// request.
-func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) bool {
+func routeLabel(httpRoute *apinetv1.HTTPRoute, index int) string {
+	if httpRoute.Name == "" {
+		return fmt.Sprintf("#%d", index+1)
+	}
+	return fmt.Sprintf("%q", httpRoute.Name)
+}
+
+// addFault adds the fault to the route, restricted to the given source labels and headers. A match entry that can't
+// be combined with them is dropped from the route with the fault (CF-1061): overwriting what the entry requires would
+// send requests to this route that it never matched, and keeping the entry as it is would let the fault reach
+// requests nobody selected. addFault returns the number of dropped match entries.
+func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) int {
 	httpRoute.Fault = fault.DeepCopy()
 
 	if len(sourceLabels) == 0 && len(headers) == 0 {
-		return true
+		return 0
 	}
 
 	if len(httpRoute.Match) == 0 {
@@ -113,27 +151,49 @@ func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection,
 
 	matches := make([]*apinetv1.HTTPMatchRequest, 0, len(httpRoute.Match))
 	for _, matchRequest := range httpRoute.Match {
-		if conflictsWithSourceLabels(matchRequest, sourceLabels) {
-			continue
+		if restrictMatch(matchRequest, sourceLabels, headers) {
+			matches = append(matches, matchRequest)
 		}
-		if len(headers) > 0 {
-			if matchRequest.Headers == nil {
-				matchRequest.Headers = make(map[string]*apinetv1.StringMatch, len(headers))
-			}
-			for key, value := range headers {
-				matchRequest.Headers[key] = value.DeepCopy()
-			}
-		}
-		if len(sourceLabels) > 0 {
-			if matchRequest.SourceLabels == nil {
-				matchRequest.SourceLabels = make(map[string]string, len(sourceLabels))
-			}
-			maps.Copy(matchRequest.SourceLabels, sourceLabels)
-		}
-		matches = append(matches, matchRequest)
 	}
+	skipped := len(httpRoute.Match) - len(matches)
 	httpRoute.Match = matches
-	return len(matches) > 0
+	return skipped
+}
+
+// restrictMatch narrows the match entry to the given source labels and headers. It returns false, leaving the entry
+// as it is, if the entry can't be combined with them.
+func restrictMatch(matchRequest *apinetv1.HTTPMatchRequest, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) bool {
+	if conflictsWithSourceLabels(matchRequest, sourceLabels) {
+		return false
+	}
+	narrowedHeaders := make(map[string]*apinetv1.StringMatch, len(headers))
+	for configuredKey, configured := range headers {
+		if withoutKey, ok := headerKey(matchRequest.WithoutHeaders, configuredKey); ok && excludesAll(matchRequest.WithoutHeaders[withoutKey], configured) {
+			return false
+		}
+		// Header names are case-insensitive, so the entry may spell the header differently. Its spelling is kept:
+		// two spellings of one header in an entry would be two requirements for the same header.
+		key, _ := headerKey(matchRequest.Headers, configuredKey)
+		narrowed, ok := narrowHeaderMatch(matchRequest.Headers[key], configured)
+		if !ok {
+			return false
+		}
+		narrowedHeaders[key] = narrowed
+	}
+
+	if len(narrowedHeaders) > 0 {
+		if matchRequest.Headers == nil {
+			matchRequest.Headers = make(map[string]*apinetv1.StringMatch, len(narrowedHeaders))
+		}
+		maps.Copy(matchRequest.Headers, narrowedHeaders)
+	}
+	if len(sourceLabels) > 0 {
+		if matchRequest.SourceLabels == nil {
+			matchRequest.SourceLabels = make(map[string]string, len(sourceLabels))
+		}
+		maps.Copy(matchRequest.SourceLabels, sourceLabels)
+	}
+	return true
 }
 
 // conflictsWithSourceLabels reports whether the match entry requires another value for one of the source labels.
@@ -146,13 +206,109 @@ func conflictsWithSourceLabels(matchRequest *apinetv1.HTTPMatchRequest, sourceLa
 	return false
 }
 
-func formatLabels(labels map[string]string) string {
-	pairs := make([]string, 0, len(labels))
-	for key, value := range labels {
-		pairs = append(pairs, key+"="+value)
+// headerKey returns the key under which the header is in the map, whatever its case, and whether it is in the map. It
+// returns the given name if it is not.
+func headerKey(headers map[string]*apinetv1.StringMatch, name string) (string, bool) {
+	if _, ok := headers[name]; ok {
+		return name, true
 	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, ", ")
+	for key := range headers {
+		if strings.EqualFold(key, name) {
+			return key, true
+		}
+	}
+	return name, false
+}
+
+// isAnyValue reports whether the match accepts every value of a header, so that it only requires the header to be
+// present. Istio reads a match without a type, an empty prefix and the regular expressions "*" and ".*" that way.
+func isAnyValue(match *apinetv1.StringMatch) bool {
+	switch m := match.GetMatchType().(type) {
+	case nil:
+		return true
+	case *apinetv1.StringMatch_Prefix:
+		return m.Prefix == ""
+	case *apinetv1.StringMatch_Regex:
+		return m.Regex == "*" || m.Regex == ".*"
+	}
+	return false
+}
+
+// excludesAll reports whether a withoutHeaders match of an entry rules out every value that the configured match
+// accepts, so that no request could match both. It returns false if it can't tell.
+func excludesAll(without *apinetv1.StringMatch, configured *apinetv1.StringMatch) bool {
+	if isAnyValue(without) {
+		return true
+	}
+	switch c := configured.GetMatchType().(type) {
+	case *apinetv1.StringMatch_Exact:
+		return acceptsValue(without, c.Exact)
+	case *apinetv1.StringMatch_Prefix:
+		return without.GetPrefix() != "" && strings.HasPrefix(c.Prefix, without.GetPrefix())
+	case *apinetv1.StringMatch_Regex:
+		return without.GetRegex() == c.Regex
+	}
+	return false
+}
+
+// narrowHeaderMatch returns the match for a header that only accepts the values that both the match entry of the
+// route (existing) and the attack (configured) accept. It returns false if there is no such value, or if it can't be
+// expressed as one match, which is the case for most combinations with a regular expression.
+func narrowHeaderMatch(existing *apinetv1.StringMatch, configured *apinetv1.StringMatch) (*apinetv1.StringMatch, bool) {
+	if isAnyValue(existing) {
+		return configured.DeepCopy(), true
+	}
+	if isAnyValue(configured) {
+		return existing, true
+	}
+
+	switch e := existing.GetMatchType().(type) {
+	case *apinetv1.StringMatch_Exact:
+		if acceptsValue(configured, e.Exact) {
+			return existing, true
+		}
+	case *apinetv1.StringMatch_Prefix:
+		switch c := configured.GetMatchType().(type) {
+		case *apinetv1.StringMatch_Exact:
+			if strings.HasPrefix(c.Exact, e.Prefix) {
+				return configured.DeepCopy(), true
+			}
+		case *apinetv1.StringMatch_Prefix:
+			if strings.HasPrefix(c.Prefix, e.Prefix) {
+				return configured.DeepCopy(), true
+			}
+			if strings.HasPrefix(e.Prefix, c.Prefix) {
+				return existing, true
+			}
+		}
+	case *apinetv1.StringMatch_Regex:
+		switch c := configured.GetMatchType().(type) {
+		case *apinetv1.StringMatch_Exact:
+			if acceptsValue(existing, c.Exact) {
+				return configured.DeepCopy(), true
+			}
+		case *apinetv1.StringMatch_Regex:
+			if c.Regex == e.Regex {
+				return existing, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// acceptsValue reports whether the match accepts the value. Like Istio, it matches a regular expression against the
+// whole value.
+func acceptsValue(match *apinetv1.StringMatch, value string) bool {
+	switch m := match.GetMatchType().(type) {
+	case *apinetv1.StringMatch_Exact:
+		return m.Exact == value
+	case *apinetv1.StringMatch_Prefix:
+		return strings.HasPrefix(value, m.Prefix)
+	case *apinetv1.StringMatch_Regex:
+		re, err := regexp.Compile("^(?:" + m.Regex + ")$")
+		return err == nil && re.MatchString(value)
+	}
+	return false
 }
 
 func (c *IstioClient) RemoveAllFaults(ctx context.Context, namespace string, name string, faultyRouteNamePrefix string) error {
