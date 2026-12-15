@@ -6,6 +6,7 @@ package extvirtualservice
 import (
 	"context"
 	"fmt"
+	"github.com/rs/zerolog/log"
 	"github.com/steadybit/action-kit/go/action_kit_api/v2"
 	"github.com/steadybit/extension-istio/extclient"
 	extension_kit "github.com/steadybit/extension-kit"
@@ -126,12 +127,31 @@ func prepareVirtualServiceFault(state *ActionState,
 	return nil
 }
 
-func startVirtualServiceFault(ctx context.Context, state *ActionState) error {
-	err := extclient.Istio.AddHTTPFault(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix, state.Fault, state.SourceLabels, state.Headers)
+func startVirtualServiceFault(ctx context.Context, state *ActionState) (*action_kit_api.StartResult, error) {
+	skippedRoutes, err := extclient.Istio.AddHTTPFault(ctx, state.Namespace, state.Name, state.FaultyRoutePrefix, state.Fault, state.SourceLabels, state.Headers)
 	if err != nil {
-		return extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API", state.Name, state.Namespace), err)
+		return nil, extension_kit.ToError(fmt.Sprintf("Failed to add HTTP fault to VirtualService %s in namespace %s through Kubernetes API", state.Name, state.Namespace), err)
 	}
-	return nil
+	if len(skippedRoutes) == 0 {
+		return nil, nil
+	}
+
+	messages := make([]action_kit_api.Message, 0, len(skippedRoutes))
+	for _, skipped := range skippedRoutes {
+		message := skippedRouteMessage(state, skipped)
+		log.Warn().Msg(message)
+		messages = append(messages, action_kit_api.Message{Level: new(action_kit_api.Warn), Message: message})
+	}
+	return &action_kit_api.StartResult{Messages: &messages}, nil
+}
+
+func skippedRouteMessage(state *ActionState, skipped extclient.SkippedRoute) string {
+	if skipped.WithoutFault() {
+		return fmt.Sprintf("No fault injected into HTTP route %s of VirtualService %s in namespace %s: what it matches can't be combined with the configured source labels and headers.",
+			skipped.Route, state.Name, state.Namespace)
+	}
+	return fmt.Sprintf("Fault injected into HTTP route %s of VirtualService %s in namespace %s for only %d of its %d match entries: the others can't be combined with the configured source labels and headers.",
+		skipped.Route, state.Name, state.Namespace, skipped.Matches-skipped.SkippedMatches, skipped.Matches)
 }
 
 func stopVirtualServiceFault(ctx context.Context, state *ActionState) error {

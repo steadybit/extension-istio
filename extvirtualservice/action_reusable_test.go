@@ -35,7 +35,7 @@ func Test_start_fails_without_http_routes(t *testing.T) {
 	require.NoError(t, err)
 
 	state := ActionState{Namespace: "default", Name: "tcp-only", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}}
-	err = startVirtualServiceFault(context.TODO(), &state)
+	_, err = startVirtualServiceFault(context.TODO(), &state)
 	require.ErrorContains(t, err, "has no HTTP routes")
 }
 
@@ -106,8 +106,9 @@ func Test_attackLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	err = startVirtualServiceFault(context.TODO(), &state)
+	result, err := startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
+	require.Nil(t, result, "every route gets the fault, so there is nothing to report")
 
 	// Check that the VirtualService has a configured fault
 	vs, err := clientset.
@@ -252,7 +253,7 @@ func Test_attackLifecycle_with_client_restriction(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	err = startVirtualServiceFault(context.TODO(), &state)
+	_, err = startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
 
 	// Check that the VirtualService has a configured fault
@@ -422,8 +423,12 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start call
-	err = startVirtualServiceFault(context.TODO(), &state)
+	result, err := startVirtualServiceFault(context.TODO(), &state)
 	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Len(t, *result.Messages, 1)
+	require.Equal(t, action_kit_api.Warn, *(*result.Messages)[0].Level)
+	require.Equal(t, `No fault injected into HTTP route "test-route-2" of VirtualService shop in namespace default: what it matches can't be combined with the configured source labels and headers.`, (*result.Messages)[0].Message)
 
 	// Check that the VirtualService has a configured fault
 	vs, err := clientset.
@@ -431,7 +436,8 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 		VirtualServices("default").
 		Get(context.Background(), "shop", v1.GetOptions{})
 	require.NoError(t, err)
-	require.Len(t, vs.Spec.Http, 4)
+	// test-route-2 only matches env=prod, so it can't match requests from env=dev and gets no fault (CF-1061).
+	require.Len(t, vs.Spec.Http, 3)
 	require.Equal(t, "steadybit-injected-fault_22955847-b455-461d-8f9b-61ef1ef05060_0", vs.Spec.Http[0].Name)
 	require.NotNil(t, vs.Spec.Http[0].Fault)
 	require.Equal(t, []*networkingv1.HTTPMatchRequest{
@@ -460,12 +466,9 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 			},
 		},
 	}, vs.Spec.Http[1].Match)
-	require.Equal(t, "steadybit-injected-fault_22955847-b455-461d-8f9b-61ef1ef05060_1", vs.Spec.Http[2].Name)
-	require.NotNil(t, vs.Spec.Http[2].Fault)
+	require.Equal(t, "test-route-2", vs.Spec.Http[2].Name)
+	require.Nil(t, vs.Spec.Http[2].Fault)
 	require.Len(t, vs.Spec.Http[2].Match, 1)
-	require.Equal(t, "test-route-2", vs.Spec.Http[3].Name)
-	require.Nil(t, vs.Spec.Http[3].Fault)
-	require.Len(t, vs.Spec.Http[3].Match, 1)
 	require.Equal(t, []*networkingv1.HTTPMatchRequest{
 		{
 			Headers: map[string]*networkingv1.StringMatch{
@@ -477,7 +480,7 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 				"env": "prod",
 			},
 		},
-	}, vs.Spec.Http[3].Match)
+	}, vs.Spec.Http[2].Match)
 
 	// Stop call
 	err = stopVirtualServiceFault(context.TODO(), &state)
@@ -507,4 +510,104 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 	require.Equal(t, "test-route-2", vs.Spec.Http[1].Name)
 	require.Nil(t, vs.Spec.Http[1].Fault)
 	require.Len(t, vs.Spec.Http[1].Match, 1)
+}
+
+func Test_start_fails_when_every_route_matches_other_source_label_values(t *testing.T) {
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	client, clientset := getTestClient(t, stopCh)
+	extclient.Istio = client
+
+	_, err := clientset.
+		NetworkingV1().
+		VirtualServices("default").
+		Create(context.Background(), &apinetworkingv1.VirtualService{
+			ObjectMeta: v1.ObjectMeta{Name: "prod-only", Namespace: "default"},
+			Spec: networkingv1.VirtualService{
+				Http: []*networkingv1.HTTPRoute{{
+					Name:  "prod",
+					Match: []*networkingv1.HTTPMatchRequest{{SourceLabels: map[string]string{"env": "prod"}}},
+				}},
+			},
+		}, v1.CreateOptions{})
+	require.NoError(t, err)
+
+	state := ActionState{Namespace: "default", Name: "prod-only", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}, SourceLabels: map[string]string{"env": "dev"}}
+	_, err = startVirtualServiceFault(context.TODO(), &state)
+	require.ErrorContains(t, err, "no HTTP route of the VirtualService prod-only in namespace default can be combined with the configured source labels and headers")
+
+	vs, err := clientset.NetworkingV1().VirtualServices("default").Get(context.Background(), "prod-only", v1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, vs.Spec.Http, 1, "the VirtualService must stay unchanged")
+}
+
+func Test_start_skips_routes_requiring_other_header_values(t *testing.T) {
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	client, clientset := getTestClient(t, stopCh)
+	extclient.Istio = client
+
+	exact := func(value string) *networkingv1.StringMatch {
+		return &networkingv1.StringMatch{MatchType: &networkingv1.StringMatch_Exact{Exact: value}}
+	}
+	_, err := clientset.
+		NetworkingV1().
+		VirtualServices("default").
+		Create(context.Background(), &apinetworkingv1.VirtualService{
+			ObjectMeta: v1.ObjectMeta{Name: "per-user", Namespace: "default"},
+			Spec: networkingv1.VirtualService{
+				Http: []*networkingv1.HTTPRoute{
+					{
+						Name:  "peter",
+						Match: []*networkingv1.HTTPMatchRequest{{Headers: map[string]*networkingv1.StringMatch{"x-user": exact("peter")}}},
+					},
+					{
+						Match: []*networkingv1.HTTPMatchRequest{
+							{Headers: map[string]*networkingv1.StringMatch{"x-user": exact("paul")}},
+							{Headers: map[string]*networkingv1.StringMatch{"x-tenant": exact("acme")}},
+						},
+					},
+					{Name: "default"},
+				},
+			},
+		}, v1.CreateOptions{})
+	require.NoError(t, err)
+
+	state := ActionState{Namespace: "default", Name: "per-user", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}, Headers: map[string]*networkingv1.StringMatch{"x-user": exact("tom")}}
+	result, err := startVirtualServiceFault(context.TODO(), &state)
+	require.NoError(t, err)
+
+	require.NotNil(t, result)
+	require.Len(t, *result.Messages, 2)
+	require.Equal(t, `No fault injected into HTTP route "peter" of VirtualService per-user in namespace default: what it matches can't be combined with the configured source labels and headers.`, (*result.Messages)[0].Message)
+	require.Equal(t, `Fault injected into HTTP route #2 of VirtualService per-user in namespace default for only 1 of its 2 match entries: the others can't be combined with the configured source labels and headers.`, (*result.Messages)[1].Message)
+
+	vs, err := clientset.NetworkingV1().VirtualServices("default").Get(context.Background(), "per-user", v1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, vs.Spec.Http, 5)
+
+	// The route for Peter's requests gets no fault and still only matches Peter's requests.
+	require.Equal(t, "peter", vs.Spec.Http[0].Name)
+	require.Nil(t, vs.Spec.Http[0].Fault)
+	require.Equal(t, "peter", vs.Spec.Http[0].Match[0].Headers["x-user"].GetExact())
+
+	// Of the second route, only the entry that Tom's requests can match gets the fault.
+	require.Equal(t, "steadybit-injected-fault_x_1", vs.Spec.Http[1].Name)
+	require.NotNil(t, vs.Spec.Http[1].Fault)
+	require.Len(t, vs.Spec.Http[1].Match, 1)
+	require.Equal(t, "acme", vs.Spec.Http[1].Match[0].Headers["x-tenant"].GetExact())
+	require.Equal(t, "tom", vs.Spec.Http[1].Match[0].Headers["x-user"].GetExact())
+	require.Nil(t, vs.Spec.Http[2].Fault)
+	require.Len(t, vs.Spec.Http[2].Match, 2)
+
+	require.Equal(t, "steadybit-injected-fault_x_2", vs.Spec.Http[3].Name)
+	require.NotNil(t, vs.Spec.Http[3].Fault)
+	require.Equal(t, "tom", vs.Spec.Http[3].Match[0].Headers["x-user"].GetExact())
+	require.Equal(t, "default", vs.Spec.Http[4].Name)
+	require.Nil(t, vs.Spec.Http[4].Fault)
+
+	require.NoError(t, stopVirtualServiceFault(context.TODO(), &state))
+	vs, err = clientset.NetworkingV1().VirtualServices("default").Get(context.Background(), "per-user", v1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, vs.Spec.Http, 3)
 }

@@ -88,7 +88,7 @@ func (f HttpAbortAction) Prepare(_ context.Context, state *ActionState, request 
 }
 
 func (f HttpAbortAction) Start(ctx context.Context, state *ActionState) (*action_kit_api.StartResult, error) {
-	return nil, startVirtualServiceFault(ctx, state)
+	return startVirtualServiceFault(ctx, state)
 }
 
 func (f HttpAbortAction) Stop(ctx context.Context, state *ActionState) (*action_kit_api.StopResult, error) {
