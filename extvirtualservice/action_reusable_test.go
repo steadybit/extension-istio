@@ -431,7 +431,8 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 		VirtualServices("default").
 		Get(context.Background(), "shop", v1.GetOptions{})
 	require.NoError(t, err)
-	require.Len(t, vs.Spec.Http, 4)
+	// test-route-2 only matches env=prod, so it can't match requests from env=dev and gets no fault (CF-1061).
+	require.Len(t, vs.Spec.Http, 3)
 	require.Equal(t, "steadybit-injected-fault_22955847-b455-461d-8f9b-61ef1ef05060_0", vs.Spec.Http[0].Name)
 	require.NotNil(t, vs.Spec.Http[0].Fault)
 	require.Equal(t, []*networkingv1.HTTPMatchRequest{
@@ -460,12 +461,9 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 			},
 		},
 	}, vs.Spec.Http[1].Match)
-	require.Equal(t, "steadybit-injected-fault_22955847-b455-461d-8f9b-61ef1ef05060_1", vs.Spec.Http[2].Name)
-	require.NotNil(t, vs.Spec.Http[2].Fault)
+	require.Equal(t, "test-route-2", vs.Spec.Http[2].Name)
+	require.Nil(t, vs.Spec.Http[2].Fault)
 	require.Len(t, vs.Spec.Http[2].Match, 1)
-	require.Equal(t, "test-route-2", vs.Spec.Http[3].Name)
-	require.Nil(t, vs.Spec.Http[3].Fault)
-	require.Len(t, vs.Spec.Http[3].Match, 1)
 	require.Equal(t, []*networkingv1.HTTPMatchRequest{
 		{
 			Headers: map[string]*networkingv1.StringMatch{
@@ -477,7 +475,7 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 				"env": "prod",
 			},
 		},
-	}, vs.Spec.Http[3].Match)
+	}, vs.Spec.Http[2].Match)
 
 	// Stop call
 	err = stopVirtualServiceFault(context.TODO(), &state)
@@ -507,4 +505,33 @@ func Test_attackLifecycle_with_source_label(t *testing.T) {
 	require.Equal(t, "test-route-2", vs.Spec.Http[1].Name)
 	require.Nil(t, vs.Spec.Http[1].Fault)
 	require.Len(t, vs.Spec.Http[1].Match, 1)
+}
+
+func Test_start_fails_when_every_route_matches_other_source_label_values(t *testing.T) {
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	client, clientset := getTestClient(t, stopCh)
+	extclient.Istio = client
+
+	_, err := clientset.
+		NetworkingV1().
+		VirtualServices("default").
+		Create(context.Background(), &apinetworkingv1.VirtualService{
+			ObjectMeta: v1.ObjectMeta{Name: "prod-only", Namespace: "default"},
+			Spec: networkingv1.VirtualService{
+				Http: []*networkingv1.HTTPRoute{{
+					Name:  "prod",
+					Match: []*networkingv1.HTTPMatchRequest{{SourceLabels: map[string]string{"env": "prod"}}},
+				}},
+			},
+		}, v1.CreateOptions{})
+	require.NoError(t, err)
+
+	state := ActionState{Namespace: "default", Name: "prod-only", FaultyRoutePrefix: "steadybit-injected-fault_x", Fault: &networkingv1.HTTPFaultInjection{}, SourceLabels: map[string]string{"env": "dev"}}
+	err = startVirtualServiceFault(context.TODO(), &state)
+	require.ErrorContains(t, err, "only matches sources whose labels differ from env=dev")
+
+	vs, err := clientset.NetworkingV1().VirtualServices("default").Get(context.Background(), "prod-only", v1.GetOptions{})
+	require.NoError(t, err)
+	require.Len(t, vs.Spec.Http, 1, "the VirtualService must stay unchanged")
 }

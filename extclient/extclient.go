@@ -21,7 +21,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/homedir"
+	"maps"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -75,64 +77,82 @@ func (c *IstioClient) AddHTTPFault(ctx context.Context,
 
 	vs = vs.DeepCopy()
 	originalRoutes := vs.Spec.Http
-	originalLength := len(originalRoutes)
-	httpRoutes := make([]*apinetv1.HTTPRoute, originalLength*2)
-	vs.Spec.Http = httpRoutes
-
+	httpRoutes := make([]*apinetv1.HTTPRoute, 0, len(originalRoutes)*2)
 	for i, httpRouteWithoutFault := range originalRoutes {
 		httpRouteWithFault := httpRouteWithoutFault.DeepCopy()
 		httpRouteWithFault.Name = fmt.Sprintf("%s_%d", faultyRouteNamePrefix, i)
-		addFault(httpRouteWithFault, fault, sourceLabels, headers)
-
-		httpRoutes[i*2] = httpRouteWithFault
-		httpRoutes[i*2+1] = httpRouteWithoutFault
+		if addFault(httpRouteWithFault, fault, sourceLabels, headers) {
+			httpRoutes = append(httpRoutes, httpRouteWithFault)
+		}
+		httpRoutes = append(httpRoutes, httpRouteWithoutFault)
 	}
+	if len(httpRoutes) == len(originalRoutes) {
+		return fmt.Errorf("every HTTP route of the VirtualService %s in namespace %s only matches sources whose labels differ from %s, so no fault can be injected", name, namespace, formatLabels(sourceLabels))
+	}
+	vs.Spec.Http = httpRoutes
 
 	_, err = c.clientset.NetworkingV1().VirtualServices(namespace).Update(ctx, vs, v1.UpdateOptions{})
 	return err
 }
 
-func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) {
+// addFault adds the fault to the route, restricted to the given source labels and headers. A match entry that already
+// requires another value for one of the source labels can never match a request from the configured sources, so it is
+// dropped from the route with the fault: the fault must not reach other sources (CF-1061). addFault returns false if
+// no match entry is left; the route must then get no fault at all, as a route without match entries matches every
+// request.
+func addFault(httpRoute *apinetv1.HTTPRoute, fault *apinetv1.HTTPFaultInjection, sourceLabels map[string]string, headers map[string]*apinetv1.StringMatch) bool {
 	httpRoute.Fault = fault.DeepCopy()
 
 	if len(sourceLabels) == 0 && len(headers) == 0 {
-		return
-	}
-
-	if httpRoute.Match == nil {
-		httpRoute.Match = []*apinetv1.HTTPMatchRequest{}
+		return true
 	}
 
 	if len(httpRoute.Match) == 0 {
-		httpRoute.Match = append(httpRoute.Match, &apinetv1.HTTPMatchRequest{})
+		httpRoute.Match = []*apinetv1.HTTPMatchRequest{{}}
 	}
 
+	matches := make([]*apinetv1.HTTPMatchRequest, 0, len(httpRoute.Match))
 	for _, matchRequest := range httpRoute.Match {
+		if conflictsWithSourceLabels(matchRequest, sourceLabels) {
+			continue
+		}
 		if len(headers) > 0 {
 			if matchRequest.Headers == nil {
-				matchRequest.Headers = headers
-			} else {
-				for key, value := range headers {
-					matchRequest.Headers[key] = value.DeepCopy()
-				}
+				matchRequest.Headers = make(map[string]*apinetv1.StringMatch, len(headers))
+			}
+			for key, value := range headers {
+				matchRequest.Headers[key] = value.DeepCopy()
 			}
 		}
-
 		if len(sourceLabels) > 0 {
 			if matchRequest.SourceLabels == nil {
-				matchRequest.SourceLabels = sourceLabels
-			} else {
-				for key, value := range sourceLabels {
-					if matchRequest.SourceLabels[key] != value {
-						// https://web.clearfeed.app/views/all-requests?request=1061
-						// We don't want to override the sourceLabels if the value is different, it could create a new unwanted route if other match parameters are set.
-						return
-					}
-					matchRequest.SourceLabels[key] = value
-				}
+				matchRequest.SourceLabels = make(map[string]string, len(sourceLabels))
 			}
+			maps.Copy(matchRequest.SourceLabels, sourceLabels)
+		}
+		matches = append(matches, matchRequest)
+	}
+	httpRoute.Match = matches
+	return len(matches) > 0
+}
+
+// conflictsWithSourceLabels reports whether the match entry requires another value for one of the source labels.
+func conflictsWithSourceLabels(matchRequest *apinetv1.HTTPMatchRequest, sourceLabels map[string]string) bool {
+	for key, value := range sourceLabels {
+		if existing, ok := matchRequest.SourceLabels[key]; ok && existing != value {
+			return true
 		}
 	}
+	return false
+}
+
+func formatLabels(labels map[string]string) string {
+	pairs := make([]string, 0, len(labels))
+	for key, value := range labels {
+		pairs = append(pairs, key+"="+value)
+	}
+	sort.Strings(pairs)
+	return strings.Join(pairs, ", ")
 }
 
 func (c *IstioClient) RemoveAllFaults(ctx context.Context, namespace string, name string, faultyRouteNamePrefix string) error {

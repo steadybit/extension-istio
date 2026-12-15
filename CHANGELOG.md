@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- fix: "HTTP abort", "HTTP delay" and "gRPC abort" restricted to source labels only reach requests from those sources, also on routes that already match other values of these labels
+
 ## v1.0.43
 
 - fix: "HTTP abort", "HTTP delay" and "gRPC abort" fail with an error on a virtual service without HTTP routes, instead of succeeding without injecting a fault
