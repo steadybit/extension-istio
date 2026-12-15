@@ -246,7 +246,8 @@ func excludesAll(without *apinetv1.StringMatch, configured *apinetv1.StringMatch
 	case *apinetv1.StringMatch_Prefix:
 		return without.GetPrefix() != "" && strings.HasPrefix(c.Prefix, without.GetPrefix())
 	case *apinetv1.StringMatch_Regex:
-		return without.GetRegex() == c.Regex
+		w, ok := without.GetMatchType().(*apinetv1.StringMatch_Regex)
+		return ok && w.Regex == c.Regex
 	}
 	return false
 }

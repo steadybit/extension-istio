@@ -206,6 +206,7 @@ func TestAddFaultDropsAnEntryExcludingTheConfiguredHeader(t *testing.T) {
 		{"prefix covering part of the prefix", prefixHeader("tom"), prefixHeader("to"), 0},
 		{"regex covering the exact value", regexHeader("t.m"), exactHeader("tom"), 1},
 		{"same regex", regexHeader("t.m"), regexHeader("t.m"), 1},
+		{"exact value and empty regex", exactHeader("peter"), regexHeader(""), 0},
 		{"other regex", regexHeader("t.m"), regexHeader("to."), 0},
 	}
 	for _, tt := range tests {
