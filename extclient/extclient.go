@@ -236,7 +236,7 @@ func isAnyValue(match *apinetv1.StringMatch) bool {
 
 // excludesAll reports whether a withoutHeaders match of an entry rules out every value that the configured match
 // accepts, so that no request could match both. It returns false if it can't tell.
-func excludesAll(without *apinetv1.StringMatch, configured *apinetv1.StringMatch) bool {
+func excludesAll(without, configured *apinetv1.StringMatch) bool {
 	if isAnyValue(without) {
 		return true
 	}
@@ -255,7 +255,7 @@ func excludesAll(without *apinetv1.StringMatch, configured *apinetv1.StringMatch
 // narrowHeaderMatch returns the match for a header that only accepts the values that both the match entry of the
 // route (existing) and the attack (configured) accept. It returns false if there is no such value, or if it can't be
 // expressed as one match, which is the case for most combinations with a regular expression.
-func narrowHeaderMatch(existing *apinetv1.StringMatch, configured *apinetv1.StringMatch) (*apinetv1.StringMatch, bool) {
+func narrowHeaderMatch(existing, configured *apinetv1.StringMatch) (*apinetv1.StringMatch, bool) {
 	if isAnyValue(existing) {
 		return configured.DeepCopy(), true
 	}
@@ -269,29 +269,41 @@ func narrowHeaderMatch(existing *apinetv1.StringMatch, configured *apinetv1.Stri
 			return existing, true
 		}
 	case *apinetv1.StringMatch_Prefix:
-		switch c := configured.GetMatchType().(type) {
-		case *apinetv1.StringMatch_Exact:
-			if strings.HasPrefix(c.Exact, e.Prefix) {
-				return configured.DeepCopy(), true
-			}
-		case *apinetv1.StringMatch_Prefix:
-			if strings.HasPrefix(c.Prefix, e.Prefix) {
-				return configured.DeepCopy(), true
-			}
-			if strings.HasPrefix(e.Prefix, c.Prefix) {
-				return existing, true
-			}
+		return narrowPrefixMatch(existing, e.Prefix, configured)
+	case *apinetv1.StringMatch_Regex:
+		return narrowRegexMatch(existing, e.Regex, configured)
+	}
+	return nil, false
+}
+
+// narrowPrefixMatch is narrowHeaderMatch for a match entry that requires the given prefix.
+func narrowPrefixMatch(existing *apinetv1.StringMatch, prefix string, configured *apinetv1.StringMatch) (*apinetv1.StringMatch, bool) {
+	switch c := configured.GetMatchType().(type) {
+	case *apinetv1.StringMatch_Exact:
+		if strings.HasPrefix(c.Exact, prefix) {
+			return configured.DeepCopy(), true
+		}
+	case *apinetv1.StringMatch_Prefix:
+		if strings.HasPrefix(c.Prefix, prefix) {
+			return configured.DeepCopy(), true
+		}
+		if strings.HasPrefix(prefix, c.Prefix) {
+			return existing, true
+		}
+	}
+	return nil, false
+}
+
+// narrowRegexMatch is narrowHeaderMatch for a match entry that requires the given regular expression.
+func narrowRegexMatch(existing *apinetv1.StringMatch, regex string, configured *apinetv1.StringMatch) (*apinetv1.StringMatch, bool) {
+	switch c := configured.GetMatchType().(type) {
+	case *apinetv1.StringMatch_Exact:
+		if acceptsValue(existing, c.Exact) {
+			return configured.DeepCopy(), true
 		}
 	case *apinetv1.StringMatch_Regex:
-		switch c := configured.GetMatchType().(type) {
-		case *apinetv1.StringMatch_Exact:
-			if acceptsValue(existing, c.Exact) {
-				return configured.DeepCopy(), true
-			}
-		case *apinetv1.StringMatch_Regex:
-			if c.Regex == e.Regex {
-				return existing, true
-			}
+		if c.Regex == regex {
+			return existing, true
 		}
 	}
 	return nil, false
