@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## v1.0.44
 
 - fix: "HTTP abort", "HTTP delay" and "gRPC abort" restricted to source labels only reach requests from those sources, also on routes that already match other values of these labels
 - fix: "HTTP abort", "HTTP delay" and "gRPC abort" restricted to HTTP headers no longer send requests to a route that requires another value of such a header
 - feat: "HTTP abort", "HTTP delay" and "gRPC abort" warn about every HTTP route that gets no fault, or only for part of what it matches, because it can't be combined with the configured source labels and headers
+
+### Dependency updates
+
+- github.com/steadybit/discovery-kit/go/discovery_kit_api v1.8.0 → v1.9.0
+- golang.org/x/net v0.63.0 → v0.64.0
+- k8s.io/api v0.37.3 → v0.37.4
+- k8s.io/apimachinery v0.37.3 → v0.37.4
+- k8s.io/client-go v0.37.3 → v0.37.4
+- k8s.io/streaming v0.37.3 → v0.37.4
 
 ## v1.0.43
 
