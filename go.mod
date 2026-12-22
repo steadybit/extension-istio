@@ -18,7 +18,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
 	google.golang.org/protobuf v1.36.12
-	istio.io/api v1.32.2-0.20261216012523-22190d5fd67f
+	istio.io/api v1.32.2
 	istio.io/client-go v1.32.2
 	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.4
